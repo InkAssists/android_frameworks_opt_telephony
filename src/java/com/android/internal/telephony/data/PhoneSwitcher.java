@@ -331,6 +331,10 @@ public class PhoneSwitcher extends Handler {
     protected static final int HAL_COMMAND_ALLOW_DATA     = 1;
     protected static final int HAL_COMMAND_PREFERRED_DATA = 2;
     protected int mHalCommandToUse = HAL_COMMAND_UNKNOWN;
+    // Set when the modem cannot handle setPreferredDataModem on this device. The
+    // capability is re-derived on every radio-on event, so latch the rejection to
+    // avoid paying the modem timeout again after each radio cycle.
+    protected boolean mPreferredDataModemUnsupported = false;
 
     protected RadioConfig mRadioConfig;
 
@@ -1734,7 +1738,8 @@ public class PhoneSwitcher extends Handler {
     }
 
     private void updateHalCommandToUse() {
-        mHalCommandToUse = mRadioConfig.isSetPreferredDataCommandSupported()
+        mHalCommandToUse = (mRadioConfig.isSetPreferredDataCommandSupported()
+                && !mPreferredDataModemUnsupported)
                 ? HAL_COMMAND_PREFERRED_DATA : HAL_COMMAND_ALLOW_DATA;
     }
 
@@ -1914,10 +1919,27 @@ public class PhoneSwitcher extends Handler {
                     hold the retry until sim gets ready */
                     logl("onDdsSwitchResponse: Wait for SIM to get READY");
                     return;
-                } else if (error == CommandException.Error.RADIO_NOT_AVAILABLE) {
-                    logl("onDdsSwitchResponse: Falling back to HAL_COMMAND_ALLOW_DATA");
+                } else if ((error == CommandException.Error.RADIO_NOT_AVAILABLE
+                        || error == CommandException.Error.INTERNAL_ERR
+                        || error == CommandException.Error.REQUEST_NOT_SUPPORTED)
+                        && mHalCommandToUse == HAL_COMMAND_PREFERRED_DATA) {
+                    // Fall back to the legacy allow-data path, but only once: without this
+                    // guard a failing setDataAllowed would be re-posted immediately and
+                    // spin a message loop instead of the paced retry below.
+                    // Samsung/MTK vendor RILs on this platform expose IRadioConfig 1.1 and
+                    // therefore advertise setPreferredDataModem, but the second logical
+                    // modem never answers the OEM request (rild returns INTERNAL_ERR after
+                    // a ~15 s IPC timeout), which leaves the secondary slot without data.
+                    logl("onDdsSwitchResponse: " + error
+                            + ", falling back to HAL_COMMAND_ALLOW_DATA");
+                    if (error == CommandException.Error.INTERNAL_ERR
+                            || error == CommandException.Error.REQUEST_NOT_SUPPORTED) {
+                        // Latched so the modem timeout is not paid again after each
+                        // radio-on event re-derives the HAL command.
+                        mPreferredDataModemUnsupported = true;
+                    }
                     mHalCommandToUse = HAL_COMMAND_ALLOW_DATA;
-                    sendRilCommands(phoneId);
+                    onEvaluate(REQUESTS_CHANGED, "dds_fallback");
                     return;
                 }
             }
