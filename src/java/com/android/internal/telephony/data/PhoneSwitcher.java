@@ -1745,7 +1745,7 @@ public class PhoneSwitcher extends Handler {
         // the legacy allow-data path is used from the start instead of paying the
         // modem timeout once and falling back.
         final boolean forceAllowData =
-                SystemProperties.getBoolean("persist.vendor.telephony.allow_data_only", false);
+                SystemProperties.getBoolean("persist.vendor.radio.allow_data", false);
         mHalCommandToUse = (mRadioConfig.isSetPreferredDataCommandSupported()
                 && !mPreferredDataModemUnsupported
                 && !forceAllowData)
