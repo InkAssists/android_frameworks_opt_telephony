@@ -50,6 +50,7 @@ import android.os.Message;
 import android.os.PersistableBundle;
 import android.os.RegistrantList;
 import android.os.RemoteException;
+import android.os.SystemProperties;
 import android.telephony.CarrierConfigManager;
 import android.telephony.PhoneStateListener;
 import android.telephony.SubscriptionInfo;
@@ -1738,8 +1739,16 @@ public class PhoneSwitcher extends Handler {
     }
 
     private void updateHalCommandToUse() {
+        // Device gate for RILs that advertise IRadioConfig 1.1 but cannot serve
+        // setPreferredDataModem for the secondary logical modem (Samsung/MTK blob on
+        // this platform times out and answers INTERNAL_ERR). With the property set,
+        // the legacy allow-data path is used from the start instead of paying the
+        // modem timeout once and falling back.
+        final boolean forceAllowData =
+                SystemProperties.getBoolean("persist.vendor.telephony.allow_data_only", false);
         mHalCommandToUse = (mRadioConfig.isSetPreferredDataCommandSupported()
-                && !mPreferredDataModemUnsupported)
+                && !mPreferredDataModemUnsupported
+                && !forceAllowData)
                 ? HAL_COMMAND_PREFERRED_DATA : HAL_COMMAND_ALLOW_DATA;
     }
 
