@@ -150,6 +150,10 @@ public class UiccController extends Handler {
     private static final int EVENT_GET_SLOT_STATUS_DONE = 4;
     private static final int EVENT_RADIO_ON = 5;
     private static final int EVENT_RADIO_AVAILABLE = 6;
+
+    // Accessed only from this controller's Handler.
+    private boolean mM32ddSimRetryScheduled;
+    private int mM32ddSimRetryGeneration;
     private static final int EVENT_RADIO_UNAVAILABLE = 7;
     private static final int EVENT_SIM_REFRESH = 8;
     private static final int EVENT_EID_READY = 9;
@@ -1065,6 +1069,27 @@ public class UiccController extends Handler {
             }
 
             mTelephonyManager.setSimStateForPhone(phoneId, state.toString());
+
+            // m32dd trial: recover from a late UICC startup or a missed status indication.
+            // One bounded batch per transition, never power-cycle the radio or change slots.
+            if (phoneId == 0 && state == IccCardConstants.State.NOT_READY
+                    && "lineage_m32dd".equals(SystemProperties.get("ro.product.system.name"))
+                    && !mM32ddSimRetryScheduled) {
+                mM32ddSimRetryScheduled = true;
+                final int generation = ++mM32ddSimRetryGeneration;
+                for (long delay : new long[] {2000, 5000, 12000}) {
+                    postDelayed(() -> {
+                        if (generation != mM32ddSimRetryGeneration
+                                || mCis.length == 0) return;
+                        logl("m32dd: retrying SIM1 card status");
+                        mCis[0].getIccCardStatus(obtainMessage(EVENT_GET_ICC_STATUS_DONE, 0));
+                    }, delay);
+                }
+            } else if (phoneId == 0 && state != IccCardConstants.State.NOT_READY
+                    && mM32ddSimRetryScheduled) {
+                mM32ddSimRetryScheduled = false;
+                ++mM32ddSimRetryGeneration;
+            }
 
             String legacySimState = getIccStateIntentString(state);
             int simState = state.ordinal();

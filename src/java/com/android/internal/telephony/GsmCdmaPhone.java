@@ -397,6 +397,15 @@ public class GsmCdmaPhone extends Phone {
                 this::post) {
             @Override
             public void onUiccApplicationsEnabledChanged(int subId) {
+                if ("lineage_m32dd".equals(SystemProperties.get("ro.product.system.name"))) {
+                    SubscriptionInfo info = mSubscriptionManagerService.getSubscriptionInfo(subId);
+                    if (info != null && !info.isEmbedded() && info.areUiccApplicationsEnabled()
+                            && (mUiccApplicationsEnabled == null
+                                    || !SubscriptionManager.isValidSlotIndex(info.getSimSlotIndex()))) {
+                        sendExplicitPhysicalSimEnable(info);
+                        return;
+                    }
+                }
                 reapplyUiccAppsEnablementIfNeeded(ENABLE_UICC_APPS_MAX_RETRIES);
             }
         });
@@ -4168,6 +4177,26 @@ public class GsmCdmaPhone extends Phone {
         ttyMode = Settings.Secure.getInt(mContext.getContentResolver(),
                 Settings.Secure.PREFERRED_TTY_MODE, TelephonyManager.TTY_MODE_OFF);
         updateUiTtyMode(ttyMode);
+    }
+
+    // The expected DB state may disagree with the modem or the logical slot. Only issue
+    // the explicit request on the phone currently mapped to the matching physical card.
+    private void sendExplicitPhysicalSimEnable(SubscriptionInfo info) {
+        UiccSlot slot = mUiccController.getUiccSlotForPhone(mPhoneId);
+        if (slot == null || slot.isEuicc()
+                || slot.getCardState() != IccCardStatus.CardState.CARDSTATE_PRESENT
+                || !mCi.canToggleUiccApplicationsEnablement()) {
+            return;
+        }
+        String iccId = slot.getIccId(slot.getPortIndexFromPhoneId(mPhoneId));
+        if (iccId == null || iccId.isEmpty()
+                || !IccUtils.stripTrailingFs(iccId).equals(info.getIccId())) {
+            return;
+        }
+        logd("m32dd: sending explicit UICC enable on phone " + mPhoneId
+                + " modem state=" + mUiccApplicationsEnabled);
+        mCi.enableUiccApplications(true, obtainMessage(EVENT_REAPPLY_UICC_APPS_ENABLEMENT_DONE,
+                new Pair<>(true, 0)));
     }
 
     private void reapplyUiccAppsEnablementIfNeeded(int retries) {

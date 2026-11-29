@@ -4179,8 +4179,20 @@ public class SubscriptionManagerService extends ISub.Stub {
                         + "doesn't exist. subId=" + subId);
             }
 
-            if (subInfo.areUiccApplicationsEnabled() != enabled) {
+            boolean changed = subInfo.areUiccApplicationsEnabled() != enabled;
+            // An inactive pSIM can already have "enabled" persisted after a NOT_READY
+            // transition. Let an explicit user request reach the matching modem again.
+            boolean retryInactivePhysicalSim = !changed && enabled && !subInfo.isEmbedded()
+                    && !subInfo.isActive()
+                    && "lineage_m32dd".equals(SystemProperties.get("ro.product.system.name"))
+                    && getIccIdsOfInsertedPhysicalSims().contains(subInfo.getIccId());
+            if (changed) {
                 mSubscriptionDatabaseManager.setUiccApplicationsEnabled(subId, enabled);
+            }
+            if (changed || retryInactivePhysicalSim) {
+                if (retryInactivePhysicalSim) {
+                    logl("m32dd: retrying explicit UICC enable for inactive subId=" + subId);
+                }
                 mSubscriptionManagerServiceCallbacks.forEach(
                         callback -> callback.invokeFromExecutor(
                                 () -> callback.onUiccApplicationsEnabledChanged(subId)));
